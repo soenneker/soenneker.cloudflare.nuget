@@ -11,16 +11,17 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@main
+      - uses: actions/setup-dotnet@main
         with:
           dotnet-version: '11.0.x'
       - run: dotnet test --project test/Soenneker.Cloudflare.NuGet.Tests -- --treenode-filter "/*/*/CloudflareNuGetTests/*"
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@main
         with:
-          node-version: '22'
+          node-version: 'node'
+          check-latest: true
           cache: npm
           cache-dependency-path: worker/package-lock.json
       - run: npm ci && npm run typecheck && npm test && npm run test:smoke
         working-directory: worker
-      - run: docker build -t soenneker/cloudflare-nuget:test .
+      - run: docker build --pull -t soenneker/cloudflare-nuget:test .
