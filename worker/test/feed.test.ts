@@ -78,6 +78,23 @@ describe("NuGet protocol with local D1 and R2", () => {
     expect(normalizeVersion("01.2.0.0+build")).toBe("1.2.0");
     expect(compareVersions("1.0.0-alpha", "1.0.0")).toBeLessThan(0);
   });
+  it("pages matching IDs and uses the latest visible metadata even when only older versions match", async () => {
+    for (const id of ["Zulu", "Bravo", "Alpha"]) {
+      for (const version of ["1.0.0", "10.0.0", "2.0.0", "11.0.0-alpha.1"]) {
+        const description = version === "1.0.0" ? "needle" : id + version;
+        await publish(new Request("https://nuget.test/api/v2/package", { method: "PUT", body: bytes }), bindings,
+          async () => ({ ...metadata(version), id, description }));
+      }
+    }
+    const page = await json(await worker.fetch(request("/v3/query?q=needle&skip=1&take=2"), bindings));
+    expect(page.totalHits).toBe(3);
+    expect(page.data.map((item: PackageMetadata) => item.description)).toEqual(["Bravo10.0.0", "Zulu10.0.0"]);
+    expect(page.data[0].versions.map((item: PackageMetadata) => item.version)).toEqual(["1.0.0", "2.0.0", "10.0.0"]);
+    expect(await json(await worker.fetch(request("/v3/autocomplete?id=Bravo&skip=1&take=1"), bindings)))
+      .toEqual({ totalHits: 3, data: ["2.0.0"] });
+    expect(await json(await worker.fetch(request("/v3/autocomplete?q=needle&skip=1&take=1"), bindings)))
+      .toEqual({ totalHits: 3, data: ["bravo"] });
+  });
   it("accepts NuGet multipart pushes and rejects malformed or oversized bodies before inspection", async () => {
     const data = new FormData(); data.append("package", new Blob([bytes]), "Example.nupkg");
     const inspect = vi.fn(async () => metadata());

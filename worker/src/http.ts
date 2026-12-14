@@ -18,6 +18,9 @@ export async function boundedBody(request: Request, limit: number): Promise<Arra
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
+  if (chunks.length === 1 && chunks[0].buffer instanceof ArrayBuffer &&
+      chunks[0].byteOffset === 0 && chunks[0].buffer.byteLength === size)
+    return chunks[0].buffer;
   const result = new Uint8Array(size); let offset = 0;
   for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
   return result.buffer;

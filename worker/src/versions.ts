@@ -6,7 +6,8 @@ export function normalizeId(id: string): string {
 export function normalizeVersion(version: string): string {
   if (version.length > 256 || !/^\d+(?:\.\d+){0,3}(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?:\+[a-z0-9.-]+)?$/i.test(version))
     throw new HttpError(400, "Invalid package version.");
-  const clean = version.toLowerCase().split("+")[0];
+  const plus = version.indexOf("+");
+  const clean = (plus < 0 ? version : version.slice(0, plus)).toLowerCase();
   const dash = clean.indexOf("-"); const core = (dash < 0 ? clean : clean.slice(0, dash)).split(".").map(Number);
   if (core.some(n => n > 2147483647)) throw new HttpError(400, "Invalid package version.");
   while (core.length < 3) core.push(0);
@@ -14,10 +15,27 @@ export function normalizeVersion(version: string): string {
   return core.join(".") + (dash < 0 ? "" : clean.slice(dash));
 }
 export function compareVersions(a: string, b: string): number {
-  const split = (s: string) => { const i = s.indexOf("-"); return [i < 0 ? s : s.slice(0, i), i < 0 ? "" : s.slice(i + 1)]; };
-  const [ac, ar] = split(a), [bc, br] = split(b);
-  const an = ac.split(".").map(Number), bn = bc.split(".").map(Number);
-  for (let i = 0; i < 4; i++) { const diff = (an[i] ?? 0) - (bn[i] ?? 0); if (diff) return diff; }
+  // Compare normalized numeric components without splitting either version on every sort comparison.
+  let ai = 0, bi = 0;
+  for (let component = 0; component < 4; component++) {
+    let x = 0, y = 0;
+    while (ai < a.length) {
+      const digit = a.charCodeAt(ai) - 48;
+      if (digit < 0 || digit > 9) break;
+      x = x * 10 + digit;
+      ai++;
+    }
+    while (bi < b.length) {
+      const digit = b.charCodeAt(bi) - 48;
+      if (digit < 0 || digit > 9) break;
+      y = y * 10 + digit;
+      bi++;
+    }
+    if (x !== y) return x - y;
+    if (a[ai] === ".") ai++;
+    if (b[bi] === ".") bi++;
+  }
+  const ar = a.slice(ai + 1), br = b.slice(bi + 1);
   if (!ar || !br) return ar ? -1 : br ? 1 : 0;
   const ap = ar.split("."), bp = br.split(".");
   for (let i = 0; i < Math.max(ap.length, bp.length); i++) {

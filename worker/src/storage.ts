@@ -1,7 +1,18 @@
 import type { Env, PackageRow } from "./types";
 import { compareVersions } from "./versions";
-export async function versions(env: Env, id: string): Promise<PackageRow[]> {
-  const result = await env.DB.prepare("SELECT * FROM packages WHERE id = ?").bind(id).all<PackageRow>();
+export type CatalogRow = Pick<PackageRow, "id" | "version" | "metadata" | "listed" | "published">;
+
+export async function versionNames(env: Env, id: string, visibility?: { pre: boolean; semver2: boolean }): Promise<string[]> {
+  const query = visibility
+    ? env.DB.prepare("SELECT version FROM packages WHERE id = ? AND listed = 1 AND (? = 1 OR prerelease = 0) AND (? = 1 OR semver2 = 0)")
+        .bind(id, +visibility.pre, +visibility.semver2)
+    : env.DB.prepare("SELECT version FROM packages WHERE id = ?").bind(id);
+  const rows = await query.all<{ version: string }>();
+  return rows.results.map(row => row.version).sort(compareVersions);
+}
+
+export async function versions(env: Env, id: string): Promise<CatalogRow[]> {
+  const result = await env.DB.prepare("SELECT id, version, metadata, listed, published FROM packages WHERE id = ?").bind(id).all<CatalogRow>();
   return result.results.sort((a, b) => compareVersions(a.version, b.version));
 }
 export async function find(env: Env, id: string, version: string): Promise<PackageRow | null> {

@@ -25,26 +25,33 @@ public sealed partial class PackageInspector : IPackageInspector
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         if (zip.Entries.Count > 10000) throw new InvalidDataException("Too many archive entries.");
         long expanded = 0;
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(zip.Entries.Count, StringComparer.OrdinalIgnoreCase);
+        ZipArchiveEntry? nuspec = null;
+        int manifests = 0;
         foreach (ZipArchiveEntry entry in zip.Entries)
         {
             string name = entry.FullName.Replace('\\', '/');
-            if (name.StartsWith('/') || name.Contains(':') || name.Split('/').Any(p => p == "..") || !names.Add(name))
+            if (name.StartsWith('/') || name.Contains(':') || name == ".." || name.StartsWith("../", StringComparison.Ordinal) ||
+                name.EndsWith("/..", StringComparison.Ordinal) || name.Contains("/../", StringComparison.Ordinal) || !names.Add(name))
                 throw new InvalidDataException("Unsafe or duplicate archive entry.");
             expanded = checked(expanded + entry.Length);
             if (expanded > 512L * 1024 * 1024) throw new InvalidDataException("Archive expanded size exceeds 512 MiB.");
+            if (!name.Contains('/') && name.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase))
+            {
+                nuspec = entry;
+                manifests++;
+            }
         }
-        ZipArchiveEntry[] manifests = zip.Entries.Where(e => !e.FullName.Contains('/') && !e.FullName.Contains('\\') && e.FullName.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (manifests.Length != 1 || manifests[0].Length > MaximumNuspecBytes)
+        if (manifests != 1 || nuspec is null || nuspec.Length > MaximumNuspecBytes)
             throw new InvalidDataException("Exactly one root nuspec of at most 512 KiB is required.");
-        using Stream manifest = manifests[0].Open();
-        using var bounded = new MemoryStream();
-        byte[] buffer = new byte[8192];
+        using Stream manifest = nuspec.Open();
+        using var bounded = new MemoryStream((int)nuspec.Length);
+        Span<byte> buffer = stackalloc byte[4096];
         int read;
         while ((read = manifest.Read(buffer)) != 0)
         {
             if (bounded.Length + read > MaximumNuspecBytes) throw new InvalidDataException("Nuspec is too large.");
-            bounded.Write(buffer, 0, read);
+            bounded.Write(buffer[..read]);
         }
         bounded.Position = 0;
         using XmlReader xml = XmlReader.Create(bounded, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaximumNuspecBytes });
