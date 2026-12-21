@@ -33,6 +33,17 @@ public sealed class CloudflareNuGetTests
         await Assert.That(result.SemVer2).IsTrue();
     }
     [Test]
+    [Arguments("[1.0,2.0)", false)]
+    [Arguments("[1.0-alpha.1,2.0)", true)]
+    [Arguments("[1.0,2.0-beta.1)", true)]
+    public async System.Threading.Tasks.Task Detects_semver2_in_dependency_bounds(string range, bool expected)
+    {
+        using var stream = Package(Nuspec.Replace("01.2.0.0+build", "1.2.0").Replace("[1.0,2.0)", range));
+        var result = new PackageInspector().Inspect(stream);
+        await Assert.That(result.SemVer2).IsEqualTo(expected);
+    }
+
+    [Test]
     public void Rejects_path_traversal()
     {
         using var stream = Package(Nuspec, "../escape.dll");

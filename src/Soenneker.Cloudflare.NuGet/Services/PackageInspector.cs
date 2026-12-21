@@ -20,7 +20,9 @@ public sealed partial class PackageInspector : IPackageInspector
         if (!stream.CanSeek || stream.Length == 0 || stream.Length > MaximumPackageBytes)
             throw new InvalidDataException("The package must be between 1 byte and 32 MiB.");
         stream.Position = 0;
-        string hash = Convert.ToBase64String(SHA512.HashData(stream));
+        Span<byte> digest = stackalloc byte[SHA512.HashSizeInBytes];
+        SHA512.HashData(stream, digest);
+        string hash = Convert.ToBase64String(digest);
         stream.Position = 0;
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         if (zip.Entries.Count > 10000) throw new InvalidDataException("Too many archive entries.");
@@ -60,19 +62,38 @@ public sealed partial class PackageInspector : IPackageInspector
         string id = reader.GetId();
         if (string.IsNullOrEmpty(id) || !PackageIdPattern().IsMatch(id)) throw new InvalidDataException("Invalid package ID.");
         var version = reader.GetVersion();
-        string normalized = version.ToNormalizedString().Split('+')[0].ToLowerInvariant();
+        string normalized = version.ToNormalizedString();
+        int metadata = normalized.IndexOf('+');
+        normalized = (metadata < 0 ? normalized : normalized[..metadata]).ToLowerInvariant();
         if (normalized.Length > 256) throw new InvalidDataException("Version is too long.");
-        var groups = reader.GetDependencyGroups().Select(g => new DependencyGroup(g.TargetFramework.GetShortFolderName(),
-            g.Packages.Select(p => new Models.PackageDependency(p.Id, p.VersionRange.ToNormalizedString())).ToArray())).ToArray();
-        if (string.IsNullOrWhiteSpace(reader.GetAuthors()) || string.IsNullOrWhiteSpace(reader.GetDescription()))
+        bool semVer2 = IsSemVer2(version);
+        int dependencyCount = 0;
+        var groups = new List<DependencyGroup>();
+        foreach (var group in reader.GetDependencyGroups())
+        {
+            var dependencies = new List<Models.PackageDependency>(group.Packages.TryGetNonEnumeratedCount(out int count) ? count : 0);
+            foreach (var package in group.Packages)
+            {
+                var range = package.VersionRange;
+                semVer2 = semVer2 || IsSemVer2(range.MinVersion) || IsSemVer2(range.MaxVersion);
+                dependencies.Add(new Models.PackageDependency(package.Id, range.ToNormalizedString()));
+            }
+            dependencyCount += dependencies.Count;
+            groups.Add(new DependencyGroup(group.TargetFramework.GetShortFolderName(), dependencies.ToArray()));
+        }
+
+        string? authors = reader.GetAuthors();
+        string? description = reader.GetDescription();
+        string? tags = reader.GetTags();
+        string? title = reader.GetTitle();
+        if (string.IsNullOrWhiteSpace(authors) || string.IsNullOrWhiteSpace(description))
             throw new InvalidDataException("Authors and description are required.");
-        if (reader.GetDescription().Length > 16384 || reader.GetAuthors().Length > 4096 || (reader.GetTags()?.Length ?? 0) > 4096 ||
-            (reader.GetTitle()?.Length ?? 0) > 1024 || groups.Length > 128 || groups.Sum(g => g.Dependencies.Length) > 2048)
+        if (description.Length > 16384 || authors.Length > 4096 || (tags?.Length ?? 0) > 4096 ||
+            (title?.Length ?? 0) > 1024 || groups.Count > 128 || dependencyCount > 2048)
             throw new InvalidDataException("Package metadata exceeds supported limits.");
-        bool semVer2 = version.Release.Contains('.') || version.HasMetadata || reader.GetDependencyGroups().Any(g => g.Packages.Any(p => IsSemVer2(p.VersionRange.MinVersion) || IsSemVer2(p.VersionRange.MaxVersion)));
-        return new PackageMetadata(id, normalized, reader.GetDescription() ?? "", Split(reader.GetAuthors(), ','), Split(reader.GetTags(), ' '),
-            reader.GetTitle(), reader.GetProjectUrl(), reader.GetLicenseMetadata() is { Type: LicenseType.Expression } license ? license.License : null, reader.GetRequireLicenseAcceptance(),
-            version.IsPrerelease, semVer2, hash, document.ToString(SaveOptions.DisableFormatting), groups);
+        return new PackageMetadata(id, normalized, description, Split(authors, ','), Split(tags, ' '),
+            title, reader.GetProjectUrl(), reader.GetLicenseMetadata() is { Type: LicenseType.Expression } license ? license.License : null, reader.GetRequireLicenseAcceptance(),
+            version.IsPrerelease, semVer2, hash, document.ToString(SaveOptions.DisableFormatting), groups.ToArray());
     }
 
     private static bool IsSemVer2(global::NuGet.Versioning.NuGetVersion? version) => version != null && (version.Release.Contains('.') || version.HasMetadata);
